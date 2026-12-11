@@ -806,6 +806,7 @@ pub fn hurt_guard(g: &mut Guard, damage: f32, from: Vec3) {
         }
         return;
     }
+    let before = g.hp;
     g.hp = (g.hp - damage * g.armor).max(g.hp_floor.min(g.hp));
     g.awareness = 1.0;
     g.last_known = from;
@@ -814,6 +815,10 @@ pub fn hurt_guard(g: &mut Guard, damage: f32, from: Vec3) {
     } else {
         // He grows faster and angrier with every wound.
         g.speed_mul = 1.0 + 0.8 * (1.0 - (g.hp / g.max_hp).clamp(0.0, 1.0));
+        // Every fifth bullet rocks the Sword Man back on his heels.
+        if !g.zombie && (before / 5.0).ceil() > (g.hp / 5.0).ceil() {
+            g.stagger = g.stagger.max(0.8);
+        }
     }
     if g.hp > 0.0 && g.state != AiState::Chase {
         g.state = AiState::Chase;

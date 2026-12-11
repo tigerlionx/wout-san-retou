@@ -6,7 +6,7 @@
 //! movement), and they call out to nearby guards. A sniper does the same from
 //! a fixed nest and takes time to aim, so you can break line of sight.
 
-use crate::character::{body_points, ray_box, ray_person, resolve, segment_blocked, Box3, Boxes, Mover};
+use crate::character::{body_points, ray_box, ray_person, resolve, segment_blocked, Box3, Boxes, Mover, STEP};
 use crate::weapons::{
     dust_puff, muzzle_flash, spark_burst, tracer, Fx, Health, Noises, Rng, Shake,
 };
@@ -70,7 +70,7 @@ pub struct Guard {
     pub melee: bool,
     pub max_hp: f32,
     /// Health taken by one gun bullet (0 = the weapon's own damage). Lets a boss be
-    /// "ten bullets to the chest" or "a thousand bullets" exactly.
+    /// "ten bullets to the chest" or "thirty bullets" exactly.
     pub bullet_hp: f32,
     /// One headshot kills outright.
     pub head_kills: bool,
@@ -181,16 +181,16 @@ impl Guard {
         }
     }
 
-    /// Zonbi Manchet (Paladin), the Sword Man: a thousand bullets, headshot or not.
+    /// Zonbi Manchet (Paladin), the Sword Man: thirty bullets, headshot or not.
     pub fn manchet(name: &'static str, age: u8) -> Self {
         Guard {
-            hp: 1000.0,
-            max_hp: 1000.0,
+            hp: MANCHET_BULLETS,
+            max_hp: MANCHET_BULLETS,
             bullet_hp: 1.0,
             boss: true,
             melee: true,
             bleeds: true,
-            dmg: 32.0,
+            dmg: 20.0,
             fire_gap: 0.4,
             range: 40.0,
             ..Guard::base(name, age, GuardKind::Walker)
@@ -329,6 +329,13 @@ fn hero_hit(health: &mut Health, head: bool) {
 const PATROL_SPEED: f32 = 1.9;
 const INVESTIGATE_SPEED: f32 = 3.4;
 const CHASE_SPEED: f32 = 5.4;
+/// Zonbi Manchet is a duel, not a wall: bullets that put him down...
+pub const MANCHET_BULLETS: f32 = 30.0;
+/// ...and his top speed, a little under Ro's walk (4.2), so Ro can always make room.
+const MANCHET_TOP_SPEED: f32 = 4.0;
+/// A blade or a bite reaches this far; nobody walks closer than `MELEE_STAND`.
+const MELEE_REACH: f32 = 1.7;
+const MELEE_STAND: f32 = 1.25;
 
 fn flat(v: Vec3) -> Vec3 {
     Vec3::new(v.x, 0.0, v.z)
@@ -343,6 +350,47 @@ pub fn face(tf: &mut Transform, dir: Vec3, rate: f32, dt: f32) {
     tf.rotation = tf
         .rotation
         .slerp(Quat::from_rotation_y(yaw), (rate * dt).min(1.0));
+}
+
+/// Where along `a`..`b` (0 to 1, seen from above) the line enters the box grown by `r`.
+fn crosses(a: Vec3, b: Vec3, bx: &Box3, r: f32) -> Option<f32> {
+    let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+    for (p, d, c, h) in [(a.x, b.x - a.x, bx.c.x, bx.h.x + r), (a.z, b.z - a.z, bx.c.z, bx.h.z + r)] {
+        if d.abs() < 1e-5 {
+            if (p - c).abs() >= h {
+                return None;
+            }
+            continue;
+        }
+        let (u, v) = ((c - h - p) / d, (c + h - p) / d);
+        t0 = t0.max(u.min(v));
+        t1 = t1.min(u.max(v));
+        if t0 >= t1 {
+            return None;
+        }
+    }
+    Some(t0)
+}
+
+/// The next point to walk to on the way to `goal`: the goal itself, or the best corner of
+/// the first thing in the way that is too high to step over.
+fn way_round(from: Vec3, goal: Vec3, boxes: &[Box3]) -> Vec3 {
+    let blocker = boxes
+        .iter()
+        .filter(|b| b.top() > from.y + STEP && b.c.y - b.h.y < from.y + 1.7)
+        .filter_map(|b| crosses(from, goal, b, 0.4).map(|t| (t, b)))
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    let Some((_, b)) = blocker else { return goal };
+    let (hx, hz) = (b.h.x + 0.6, b.h.z + 0.6);
+    [(hx, hz), (hx, -hz), (-hx, hz), (-hx, -hz)]
+        .into_iter()
+        .map(|(x, z)| Vec3::new(b.c.x + x, from.y, b.c.z + z))
+        .filter(|c| flat(*c - from).length() > 0.3 && crosses(from, *c, b, 0.38).is_none())
+        .min_by(|p, q| {
+            let cost = |c: &Vec3| flat(*c - from).length() + flat(goal - *c).length();
+            cost(p).total_cmp(&cost(q))
+        })
+        .unwrap_or(goal)
 }
 
 /// Move toward `target` on the ground, colliding with the world. Returns the
@@ -572,26 +620,67 @@ pub fn think(
             AiState::Chase => {
                 let dist = flat(ppos - tf.translation).length();
                 if g.melee {
-                    // Melee fighters (the Sword Man, the risen): no stopping, no cover, no
-                    // shooting. They run or shamble at you and strike.
-                    let pace = if g.zombie { 0.55 } else { 0.9 };
-                    walk_to(&mut tf, &mut mv, ppos, CHASE_SPEED * pace * g.speed_mul, dt, &boxes.0);
-                    if dist < 1.7 && (ppos.y - tf.translation.y).abs() < 1.5 && g.shot_cd <= 0.0 {
-                        g.shot_cd = if g.zombie { 1.0 } else { 1.2 };
+                    // Melee fighters (the Sword Man, the risen): no cover, no shooting. They come
+                    // to arm's length and strike. They never stand inside Ro, where he could
+                    // neither aim at them nor get away.
+                    let swordsman = !g.zombie;
+                    let clear = sees(eye, facing, std::f32::consts::TAU, g.range, ppos + Vec3::Y, &boxes.0).is_some();
+                    let level = (ppos.y - tf.translation.y).abs() < 1.5;
+                    if clear {
+                        g.last_known = ppos;
+                    }
+                    // The Sword Man hunts where he last saw Ro, and after a while finds him again.
+                    // The dead always know where the living are.
+                    if swordsman && !clear {
+                        g.unseen += dt;
+                        if g.unseen > 6.0 {
+                            g.last_known = ppos;
+                            g.unseen = 3.0;
+                        }
+                    } else {
+                        g.unseen = 0.0;
+                    }
+                    let goal = if swordsman { g.last_known } else { ppos };
+                    let pace = CHASE_SPEED * if g.zombie { 0.55 } else { 0.7 } * g.speed_mul;
+                    let pace = if swordsman { pace.min(MANCHET_TOP_SPEED) } else { pace };
+                    if clear && level && dist <= MELEE_STAND {
+                        let to = ppos - tf.translation;
+                        face(&mut tf, to, 10.0, dt);
+                        mv.speed = 0.0;
+                        if dist < MELEE_STAND - 0.3 {
+                            // Ro walked into him: he gives ground.
+                            let away = flat(tf.translation - ppos).normalize_or(-facing);
+                            let back = tf.translation + away * (MELEE_STAND - 0.3 - dist);
+                            tf.translation = resolve(back, 0.4, &boxes.0);
+                        }
+                    } else {
+                        // The Sword Man goes round what stands in his way (the altar and its back).
+                        let next = if swordsman { way_round(tf.translation, goal, &boxes.0) } else { goal };
+                        walk_to(&mut tf, &mut mv, next, pace, dt, &boxes.0);
+                    }
+                    // `aim` counts the wind-up: Ro has a moment to step out of reach.
+                    let in_reach = clear && level && dist < MELEE_REACH;
+                    g.aim = if in_reach { g.aim + dt } else { 0.0 };
+                    let windup = if swordsman { 0.45 } else { 0.25 };
+                    if in_reach && g.aim >= windup && g.shot_cd <= 0.0 {
+                        g.aim = 0.0;
+                        g.shot_cd = if g.zombie { 1.0 } else { 2.0 };
                         health.hp -= g.dmg;
                         health.hurt = 1.0;
                         shake.0 = (shake.0 + 0.7).min(1.0);
+                        mv.slash = 1.0;
                         if g.bleeds {
-                            bleed.0 = 10.0;
-                            msg.0 = "The blade cuts something that is not flesh. You are bleeding soul. Drink from a bottle (H).".into();
+                            // After the cut he draws back: Ro's chance to break away or fire.
+                            g.stagger = 1.2;
+                            mv.swing = crate::character::Swing::Stab;
+                            bleed.0 = 5.0;
+                            msg.0 = "The blade cuts something that is not flesh. You are bleeding soul. Move away, and drink from a bottle (H).".into();
                             spark_burst(&mut commands, &fx, &mut rng, ppos + Vec3::Y, Vec3::Y, 8);
                         } else {
-                            mv.slash = 1.0;
                             mv.swing = crate::character::Swing::Bite;
                             dust_puff(&mut commands, &fx, ppos + Vec3::Y, Vec3::Y, 0.15, 0.4);
                         }
                     }
-                    g.unseen = 0.0;
                 } else if g.kind == GuardKind::Walker {
                     if g.sees && dist < 24.0 {
                         // Stand and shoot; close the gap if far, hold if near.
@@ -672,7 +761,7 @@ pub fn think(
                         g.aim = (g.aim - dt).max(0.0);
                     }
                 }
-                if g.unseen > 3.0 {
+                if g.unseen > 3.0 && !g.melee {
                     g.state = AiState::Search;
                     g.timer = 0.0;
                     g.aim = 0.0;

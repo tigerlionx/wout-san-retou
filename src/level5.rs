@@ -2,10 +2,10 @@
 //! armory with the M50, and the vast altar hall. When Ro steps into the hall
 //! the swarm closes in and the Sword Man comes out from behind the altar.
 //! He is a man who was taken at twelve and has been the gang's blade for
-//! twenty-eight years. He cannot be shot down in practice (about a thousand
-//! bullets), grenades do nothing, and every wound makes him faster. His blade
-//! bleeds soul: one bottle per cut. Bottles are on the altar, or there is a
-//! hidden reserve room. The ledger gives his real name; say it and he stops.
+//! twenty-eight years. Thirty bullets put him down; every wound makes him a
+//! little faster (never as fast as Ro) and every fifth bullet rocks him back.
+//! His blade bleeds soul: a bottle stops the bleeding. Bottles are on the
+//! altar, or there is a hidden reserve room. The ledger gives his real name; say it and he stops.
 //! Breaking the binding at the altar opens the stairs up to Granmèt Nwit.
 
 use crate::ai::{Guard, GuardKind};

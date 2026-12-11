@@ -502,16 +502,16 @@ fn level5_script() -> Vec<(f32, Step)> {
         (16.0, Teleport(v(4.6, 0.0, -9.2))),
         (16.2, Tap(KeyCode::KeyE)),
         (16.5, Log("3 bottles and the ledger: name known")),
-        // --- Bullets and grenades barely touch him (shot from a clear line while he is frozen).
+        // --- Bullets and a grenade wound him (shot from a clear line while he is frozen).
         (16.6, Teleport(v(7.0, 0.0, -17.0))),
         (16.7, Tap(KeyCode::Digit3)),
         (16.9, TrackBoss(true)),
         (17.1, MouseHold),
-        (19.1, MouseRelease),
-        (19.3, Log("AK at the Sword Man: ~20 off 1000, a little faster")),
+        (17.8, MouseRelease),
+        (19.3, Log("AK at the Sword Man: hurt, a little faster")),
         (19.4, Tap(KeyCode::Digit4)),
         (19.7, MouseTap),
-        (22.8, Log("grenade: Sword Man hp unchanged")),
+        (22.8, Log("after a grenade")),
         (22.9, TrackBoss(false)),
         // --- The fight: he cuts, you bleed, a bottle stops it.
         (23.0, Teleport(v(0.0, 0.0, -4.5))),
@@ -781,6 +781,51 @@ fn script() -> Vec<(f32, Step)> {
             (13.6, Release(KeyCode::ShiftLeft)),
             (13.8, Log("moves done")),
             (14.0, Exit),
+        ]);
+        return s;
+    }
+    if std::env::var_os("WSR_SWORDFIGHT").is_some() {
+        // The duel with Zonbi Manchet, with him alive and hunting. He must keep his distance, come round
+        // the altar, be outrun, and fall to Ro's gun. (Level 5 takes about 20 s to load.)
+        let mut s = intro();
+        s.extend(vec![
+            (3.2, GotoLevel5),
+            (24.0, AiOnly(Some("Evens"))),
+            (24.2, Teleport(v(0.0, 0.0, -8.0))),
+            (24.6, GotoNearSword),
+            (24.65, Log("beside him")),
+            (25.6, Log("1s later: first cut, and he keeps his distance")),
+            // Ro on the far side of the altar and its twelve metre back wall.
+            (25.65, Heal),
+            (25.7, Teleport(v(0.0, 0.0, -7.5))),
+            (25.8, Log("altar between them")),
+            (30.0, Heal),
+            (34.0, Heal),
+            (38.0, Log("12s later: he has come round the altar")),
+            // Right on top of Ro (the old trap): can he get away?
+            (38.05, Heal),
+            (38.1, GotoNearSword),
+            (38.6, Log("he is on Ro")),
+            (38.65, Hold(KeyCode::ShiftLeft)),
+            (38.7, Hold(KeyCode::KeyD)),
+            (40.2, Release(KeyCode::KeyD)),
+            (40.25, Release(KeyCode::ShiftLeft)),
+            (40.3, Log("after running 1.5s: room made")),
+            // The worst case: point blank, standing still, shooting.
+            (42.2, GotoNearSword),
+            (42.3, Heal),
+            (42.35, Tap(KeyCode::Digit3)),
+            (42.4, TrackBoss(true)),
+            (42.6, MouseHold),
+            (44.5, Log("shooting")),
+            (46.5, Log("shooting")),
+            (47.5, MouseRelease),
+            (47.6, Tap(KeyCode::KeyR)),
+            (50.0, MouseHold),
+            (52.0, MouseRelease),
+            (52.2, Log("end of the duel")),
+            (52.3, Shot("sword_duel")),
+            (53.0, Exit),
         ]);
         return s;
     }
@@ -1268,9 +1313,9 @@ fn run_script(
                     );
                 } else {
                     println!(
-                        "      {:<9} {:?} {:<13} hp={:.0} awareness={:.2} sees={} speed={:.2} at=({:.0},{:.0})",
+                        "      {:<9} {:?} {:<13} hp={:.0} awareness={:.2} sees={} speed={:.2} at=({:.0},{:.0}) from_ro={:.2}",
                         g.name, g.status, g.state.label(), g.hp, g.awareness, g.sees, g.speed_mul,
-                        tf.translation.x, tf.translation.z
+                        tf.translation.x, tf.translation.z, Vec2::new(tf.translation.x - pos.x, tf.translation.z - pos.z).length()
                     );
                 }
             }
